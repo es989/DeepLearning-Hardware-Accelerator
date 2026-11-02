@@ -19,12 +19,6 @@
 
 #include "pla_exp.h"
 
-#if defined(_WIN32) && defined(DLHA_BUILD_DLL)
-#define DLHA_API __declspec(dllexport)
-#else
-#define DLHA_API
-#endif
-
 /* One row, using a prebuilt table. in and out may point to the same buffer. */
 int softmax_approx_row(const pla_table_t *t, const double *in, double *out,
                        int n, int subtract_max);

@@ -19,11 +19,9 @@
  *         does not specify out-of-range behaviour.
  */
 
-#define PLA_MAX_SEGMENTS 1024
+#include "dlha_common.h"
 
-#define DLHA_OK          0
-#define DLHA_ERR_ARG    (-1)
-#define DLHA_ERR_NUMERIC (-2)
+#define PLA_MAX_SEGMENTS 1024
 
 typedef struct {
     double x_min;

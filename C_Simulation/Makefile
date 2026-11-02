@@ -4,7 +4,8 @@ CC      = gcc
 CFLAGS  = -O2 -std=c11 -Wall -Wextra -Wpedantic -Iinclude
 LDLIBS  = -lm
 
-SRC = src/pla_exp.c src/softmax_approx.c
+SRC = src/pla_exp.c src/softmax_approx.c src/recip_lut.c src/layernorm_approx.c \
+      src/softmax_fixed.c src/layernorm_fixed.c
 
 ifeq ($(OS),Windows_NT)
   LIB = build/dlha_approx.dll
@@ -17,20 +18,20 @@ else
   LDFLAGS_LIB = -shared
 endif
 
-TEST = build/test_softmax_approx$(EXE)
+TESTS = build/test_softmax_approx$(EXE) build/test_layernorm_approx$(EXE) build/test_fixed_approx$(EXE)
 
 .PHONY: all test clean
 
-all: $(LIB) $(TEST)
+all: $(LIB) $(TESTS)
 
-$(LIB): $(SRC) | build
+$(LIB): $(SRC) $(wildcard include/*.h src/*.h) | build
 	$(CC) $(CFLAGS) -DDLHA_BUILD_DLL $(LDFLAGS_LIB) -o $@ $(SRC) $(LDLIBS)
 
-$(TEST): tests/test_softmax_approx.c $(SRC) | build
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+build/test_%$(EXE): tests/test_%.c $(SRC) $(wildcard include/*.h src/*.h) | build
+	$(CC) $(CFLAGS) -o $@ $< $(SRC) $(LDLIBS)
 
-test: $(TEST)
-	$(TEST)
+test: $(TESTS)
+	@for t in $(TESTS); do echo "== $$t"; ./$$t || exit 1; done
 
 build:
 	mkdir -p build

@@ -1,8 +1,9 @@
-"""Small Transformer classifier for Fashion-MNIST with a swappable Softmax.
+"""Small Transformer classifier for Fashion-MNIST with a swappable Softmax and LayerNorm.
 
 The attention Softmax is written out explicitly (not nn.MultiheadAttention) so
 the same weights can run with the exact function or with the C approximation.
-LayerNorm is still the exact nn.LayerNorm: there is no C approximation for it yet.
+LayerNorm keeps its nn.LayerNorm modules (they hold gamma, beta, eps), but each is
+applied through layernorm_fn(x, module), which can be the exact module or C.
 """
 import math
 import sys
@@ -13,20 +14,40 @@ import torch
 from torch import nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "Python_Simulation"))
-from c_bridge import softmax_approx  # noqa: E402
+from c_bridge import layernorm_approx, softmax_approx  # noqa: E402
 
 
 def exact_softmax(x):
     return torch.softmax(x, dim=-1)
 
 
+def exact_layernorm(x, norm):
+    return norm(x)
+
+
+def _rows(x):
+    return x.detach().cpu().numpy().astype(np.float64).reshape(-1, x.shape[-1])
+
+
 def c_softmax(h, subtract_max=False):
     """Softmax along the last axis of any tensor, computed by the C library."""
     def fn(x):
-        rows = x.detach().cpu().numpy().astype(np.float64).reshape(-1, x.shape[-1])
-        out = softmax_approx(rows, h=h, subtract_max=subtract_max)
+        out = softmax_approx(_rows(x), h=h, subtract_max=subtract_max)
         return torch.from_numpy(out.reshape(x.shape)).to(x.dtype)
     return fn
+
+
+def c_layernorm(nr_iters, recip_lut_size=0):
+    """LayerNorm along the last axis, computed by the C library with the module's gamma, beta, eps."""
+    def fn(x, norm):
+        out = layernorm_approx(_rows(x), _vector(norm.weight), _vector(norm.bias), eps=norm.eps,
+                               nr_iters=nr_iters, recip_lut_size=recip_lut_size)
+        return torch.from_numpy(out.reshape(x.shape)).to(x.dtype)
+    return fn
+
+
+def _vector(p):
+    return p.detach().cpu().numpy().astype(np.float64)
 
 
 class Attention(nn.Module):
@@ -54,9 +75,9 @@ class Block(nn.Module):
         self.norm2 = nn.LayerNorm(dim)
         self.mlp = nn.Sequential(nn.Linear(dim, mlp_dim), nn.GELU(), nn.Linear(mlp_dim, dim))
 
-    def forward(self, x, softmax_fn):
-        x = x + self.attn(self.norm1(x), softmax_fn)
-        return x + self.mlp(self.norm2(x))
+    def forward(self, x, softmax_fn, layernorm_fn):
+        x = x + self.attn(layernorm_fn(x, self.norm1), softmax_fn)
+        return x + self.mlp(layernorm_fn(x, self.norm2))
 
 
 class TinyTransformer(nn.Module):
@@ -75,12 +96,12 @@ class TinyTransformer(nn.Module):
         self.norm = nn.LayerNorm(dim)
         self.head = nn.Linear(dim, classes)
 
-    def forward(self, images, softmax_fn=exact_softmax):
-        """Returns logits; softmax_fn is used inside attention only."""
+    def forward(self, images, softmax_fn=exact_softmax, layernorm_fn=exact_layernorm):
+        """Returns logits; softmax_fn is used inside attention, layernorm_fn at all 5 LayerNorms."""
         p = self.patch
         x = images.unfold(2, p, p).unfold(3, p, p).flatten(1, 3).flatten(2)    # (batch, 49, 16)
         x = self.embed(x)
         x = torch.cat([self.cls.expand(x.shape[0], -1, -1), x], dim=1) + self.pos
         for block in self.blocks:
-            x = block(x, softmax_fn)
-        return self.head(self.norm(x[:, 0]))
+            x = block(x, softmax_fn, layernorm_fn)
+        return self.head(layernorm_fn(x[:, 0], self.norm))
