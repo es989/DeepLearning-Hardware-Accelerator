@@ -1,6 +1,9 @@
 # C build output
 C_Simulation/build/
 
+# Downloaded dataset
+Neural_Network/data/
+
 # Python
 __pycache__/
 *.pyc

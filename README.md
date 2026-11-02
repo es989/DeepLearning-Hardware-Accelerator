@@ -11,8 +11,36 @@ https://doi.org/10.3390/electronics14122337
 - **C_Simulation/**: only the hardware-oriented approximations (no exact reference in C).
 - **Python_Simulation/**: the exact NumPy reference, error metrics and plots. It calls the C
   library through `c_bridge.py` (ctypes, one call per batch).
+- **Neural_Network/**: Transformer classifier for Fashion-MNIST, evaluated with the exact and
+  the C Softmax on the same weights.
 
-## Current stage: Softmax approximation, floating point
+## Fashion-MNIST baseline
+
+`TinyTransformer`: 49 patches of 4x4 + CLS, dim 64, 2 blocks, 4 heads, 72,074 parameters, trained
+with the exact Softmax (15 epochs, seed 0). `evaluate.py` replaces the attention and output
+Softmax with the C floating-point PLA. **LayerNorm is still exact**: it has no C approximation yet.
+
+```sh
+python Neural_Network/test_model.py    # model and Softmax swap tests
+python Neural_Network/train.py         # downloads the data, about 10 minutes on CPU
+python Neural_Network/evaluate.py      # exact vs. C -> Results/fashion_mnist/
+```
+
+Test accuracy (10,000 images), exact Softmax: 88.42%.
+
+| h | Without max-subtraction | With max-subtraction |
+| --- | --- | --- |
+| 0.25 | 88.41% | 88.41% |
+| 0.5 | 88.39% | 88.41% |
+| 1 | 88.35% | 88.36% |
+| 2 | 88.13% | 88.22% |
+| 4 | 86.96% | 84.27% |
+| 8 | 84.47% | 38.23% |
+
+Softmax inputs in the exact run: attention [-12.34, 10.89], output [-8.51, 11.95], so the
+[-16, 16] clamp was never active. These results are from one training seed.
+
+## Softmax approximation, floating point
 
 | Item | Source |
 | --- | --- |
