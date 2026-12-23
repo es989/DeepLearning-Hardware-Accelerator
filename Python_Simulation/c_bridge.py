@@ -61,6 +61,9 @@ def _load():
                                         ctypes.POINTER(ctypes.c_int)]
     lib.softmax_fixed_table.restype = ctypes.c_int
 
+    lib.softmax_lut_batch.argtypes = [i32, i32, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+    lib.softmax_lut_batch.restype = ctypes.c_int
+
     lib.layernorm_fixed_batch.argtypes = [i32, i32, ctypes.c_int, ctypes.c_int, i32, i32,
                                           ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                           ctypes.c_double, ctypes.c_int, ctypes.c_int]
@@ -165,6 +168,16 @@ def softmax_fixed_table(bits=8, in_frac=3, h=1.0):
     n_seg = ctypes.c_int()
     _check(_load().softmax_fixed_table(bits, in_frac, h, Y, w, ctypes.byref(n_seg)))
     return Y[:n_seg.value + 1].copy(), w[:n_seg.value].copy()
+
+
+def softmax_lut(q, recip_lut_size=0):
+    """Fixed-point Softmax with the exp ROM (softmax_exp_lut.h): q signed Q4.3 (8 bits).
+    Returns unsigned Q0.8 probabilities as int32, same shape."""
+    q, q2 = _int_rows(q)
+    out = np.empty_like(q2)
+    rows, cols = q2.shape
+    _check(_load().softmax_lut_batch(q2, out, rows, cols, recip_lut_size))
+    return out.reshape(q.shape)
 
 
 def layernorm_fixed(q, gamma_q, beta_q, bits=8, in_frac=4, gamma_frac=6, norm_frac=4, out_frac=4,

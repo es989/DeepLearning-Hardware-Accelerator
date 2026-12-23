@@ -79,6 +79,18 @@ def softmax_fixed_model(q, Y, w, bits, in_frac, h, recip_lut_size):
     return _sat(_shr_round(e_b * r[:, None], (bits + k)[:, None]), bits, signed=False)
 
 
+def softmax_lut_model(q, T, width, bits, recip_lut_size):
+    """Mirror of softmax_lut_batch() for 2-D q: T is the exp ROM (T[0..d_max], Q0.width),
+    addresses past d_max read 0."""
+    q = np.asarray(q, dtype=np.int64)
+    t = np.asarray(T, dtype=np.int64)
+    d = q.max(axis=1, keepdims=True) - q
+    e = np.where(d < len(t), t[np.minimum(d, len(t) - 1)], 0)
+    r, k = recip_fixed_model(e.sum(axis=1), width, bits, recip_lut_size)
+    e_b = _sat(_shr_round(e, width - bits), bits, signed=False)
+    return _sat(_shr_round(e_b * r[:, None], (bits + k)[:, None]), bits, signed=False)
+
+
 def layernorm_fixed_model(q, gamma_q, beta_q, bits, in_frac, gamma_frac, norm_frac, out_frac,
                           eps, nr_iters, recip_lut_size):
     """Mirror of layernorm_fixed_batch() for 2-D q."""

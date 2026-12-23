@@ -11,6 +11,10 @@ from fixed_point import (dequantize, frac_bits, layernorm_fixed_model, quantize,
 from layernorm_reference import layernorm_exact
 from softmax_reference import softmax_exact
 
+from c_bridge import softmax_lut
+from fixed_point import softmax_lut_model
+from gen_exp_lut import OUT, PROJECT_CONFIG, exp_lut, header_text
+
 SM_CASES = [(bits, f, h) for bits, f in ((6, 2), (8, 3), (8, 5), (10, 5), (12, 6))
             for h in (0.25, 0.5, 1.0, 2.0, 4.0, 8.0) if 1 <= h * 2 ** f <= 2 ** bits]
 
@@ -70,6 +74,60 @@ def test_invalid_arguments_rejected():
            lambda: softmax_fixed(q, 8, 3, 1.0, 12),              # LUT size not a power of two
            lambda: softmax_fixed(q + 200, 8, 3, 1.0),            # input outside int8
            lambda: layernorm_fixed(q, np.ones(4), np.zeros(4), bits=20)]
+    for call in bad:
+        try:
+            call()
+        except ValueError:
+            continue
+        raise AssertionError("call should be rejected")
+
+
+# ---- Softmax with the exp ROM (softmax_lut_batch, project format Q4.3 / Q0.10 / Q0.8) ----
+
+LUT_T = exp_lut(**PROJECT_CONFIG)
+LUT_W, LUT_BITS, LUT_F = PROJECT_CONFIG["width"], PROJECT_CONFIG["bits"], PROJECT_CONFIG["in_frac"]
+
+
+def test_lut_header_matches_generator():
+    # The checked-in header must be exactly what the generator writes for the project config.
+    assert OUT.read_text(encoding="utf-8") == header_text(LUT_T, **PROJECT_CONFIG)
+
+
+def test_lut_table_matches_exp():
+    t = np.asarray(LUT_T)
+    d = np.arange(len(t))
+    exact = np.exp(-d / 2.0 ** LUT_F) * 2.0 ** LUT_W
+    assert t[0] == 2 ** LUT_W - 1                                  # 1.0 saturated on purpose
+    assert np.max(np.abs(t[1:] - exact[1:])) <= 0.5 + 1e-9         # T[0] excluded (saturated)
+    assert t[-1] >= 1                                              # last stored word (d = 60) is not 0
+    assert np.exp(-len(t) / 2.0 ** LUT_F) * 2.0 ** LUT_W < 0.5     # next address (d = 61) rounds to 0
+
+
+def test_softmax_lut_bit_exact():
+    rng = np.random.default_rng(8)
+    for scale in (1.0, 4.0, 10.0):
+        q = quantize(rng.normal(0.0, scale, size=(300, 37)), LUT_F, LUT_BITS)
+        for size in (0, 8, 32):
+            got = softmax_lut(q, size)
+            assert np.array_equal(got, softmax_lut_model(q, LUT_T, LUT_W, LUT_BITS, size)), (scale, size)
+
+
+def test_softmax_lut_edge_cases():
+    assert softmax_lut(np.array([[5]]))[0, 0] == 255                # n = 1: 1.0 -> 255/256
+    assert softmax_lut(np.array([[127, 127, -128, 0]])).tolist() == [[128, 128, 0, 0]]
+    # d = 60 is stored (adds to S), d = 61 is neglected (S as for n = 1). Their own outputs may both be 0.
+    d_max = len(LUT_T) - 1
+    y60 = softmax_lut(np.array([[0] + [-d_max] * 49]))
+    y61 = softmax_lut(np.array([[0] + [-(d_max + 1)] * 49]))
+    assert y61[0, 0] == 255 and not y61[0, 1:].any()
+    assert y60[0, 0] < y61[0, 0]
+
+
+def test_softmax_lut_invalid_arguments_rejected():
+    q = np.zeros((2, 4), dtype=np.int32)
+    bad = [lambda: softmax_lut(q + 200),                           # input outside int8
+           lambda: softmax_lut(q, 12),                             # LUT size not a power of two
+           lambda: softmax_lut(np.zeros((1, 4097), dtype=np.int32))]   # cols > FIXED_MAX_COLS
     for call in bad:
         try:
             call()
