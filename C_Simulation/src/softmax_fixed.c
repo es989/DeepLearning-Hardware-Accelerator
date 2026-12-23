@@ -6,6 +6,7 @@
 #include "fixed_ops.h"
 #include "pla_exp.h"
 #include "recip_lut.h"
+#include "softmax_exp_lut.h"
 
 #define SM_X_MIN (-16.0)        /* after max-subtraction the domain is [-16, 0] */
 
@@ -121,5 +122,56 @@ int softmax_fixed_table(int bits, int in_frac, double h, int64_t *Y, int32_t *w,
         Y[i] = table.Y[i];
     for (int i = 0; i < table.n_seg; i++)
         w[i] = table.w[i];
+    return DLHA_OK;
+}
+
+/* ---- Direct exp ROM: alternative to the PLA above, which is kept unchanged as the baseline ---- */
+
+/* One ROM read. Address d = max - x (0..255); addresses past D_MAX are neglected (0). */
+static int64_t lut_exp(int32_t m, int32_t x)
+{
+    int32_t d = m - x;
+    return d > SM_LUT_D_MAX ? 0 : SM_EXP_LUT[d];
+}
+
+static void softmax_lut_row(const int32_t *in, int32_t *out, int n, int recip_lut_size)
+{
+    int32_t m = in[0];
+    for (int j = 1; j < n; j++)
+        if (in[j] > m)
+            m = in[j];
+
+    /* SM_EXP: one ROM read per element, summed in a wide accumulator; S >= T[0] > 0. */
+    int64_t sum = 0;
+    for (int j = 0; j < n; j++)
+        sum += lut_exp(m, in[j]);
+
+    /* SM_DIV: 1/S from the reciprocal LUT (unchanged), then one 8x8 multiply per element.
+     * e is read from the ROM again (from the buffered input) instead of being stored. */
+    int r, k;
+    recip_fixed(sum, SM_LUT_WIDTH, SM_LUT_BITS, recip_lut_size, &r, &k);
+    for (int j = 0; j < n; j++) {
+        int64_t e_b = sat_unsigned(shr_round(lut_exp(m, in[j]), SM_LUT_WIDTH - SM_LUT_BITS), SM_LUT_BITS);
+        out[j] = (int32_t)sat_unsigned(shr_round(e_b * r, SM_LUT_BITS + k), SM_LUT_BITS);
+    }
+}
+
+int softmax_lut_batch(const int32_t *in, int32_t *out, int rows, int cols, int recip_lut_size)
+{
+    /* Same input limits as softmax_fixed_batch. */
+    if (in == NULL || out == NULL || rows < 0 || cols < 1 || cols > FIXED_MAX_COLS ||
+        recip_lut_size < 0 || recip_lut_size > RECIP_LUT_MAX_SIZE ||
+        (recip_lut_size != 0 && !is_pow2(recip_lut_size)))
+        return DLHA_ERR_ARG;
+
+    size_t total = (size_t)rows * (size_t)cols;
+    for (size_t j = 0; j < total; j++)
+        if (!fits_signed(in[j], SM_LUT_BITS))
+            return DLHA_ERR_ARG;
+
+    for (int r = 0; r < rows; r++) {
+        size_t offset = (size_t)r * (size_t)cols;
+        softmax_lut_row(in + offset, out + offset, cols, recip_lut_size);
+    }
     return DLHA_OK;
 }
