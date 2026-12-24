@@ -1,0 +1,17 @@
+recip_impl,recip_lut,vector,name,n,cycles
+recip_fixed_double,0,S1,length 1,1,2362
+recip_fixed_double,0,S2,all equal,8,2846
+recip_fixed_double,0,S3,two equal maxima,4,2516
+recip_fixed_double,0,S4,table edge d=60,50,5827
+recip_fixed_double,0,S5,past table edge d=61,50,4323
+recip_fixed_double,0,S6,signed 8-bit extremes,8,2982
+recip_fixed_double,0,S7,attention n=50,50,4927
+recip_fixed_double,0,S8,output n=10,10,3227
+recip_fixed_double,32,S1,length 1,1,3112
+recip_fixed_double,32,S2,all equal,8,3594
+recip_fixed_double,32,S3,two equal maxima,4,3264
+recip_fixed_double,32,S4,table edge d=60,50,6629
+recip_fixed_double,32,S5,past table edge d=61,50,5073
+recip_fixed_double,32,S6,signed 8-bit extremes,8,3791
+recip_fixed_double,32,S7,attention n=50,50,5745
+recip_fixed_double,32,S8,output n=10,10,3916
