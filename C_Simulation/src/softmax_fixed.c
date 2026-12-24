@@ -7,6 +7,7 @@
 #include "pla_exp.h"
 #include "recip_lut.h"
 #include "softmax_exp_lut.h"
+#include "softmax_recip_lut.h"
 
 #define SM_X_MIN (-16.0)        /* after max-subtraction the domain is [-16, 0] */
 
@@ -134,6 +135,35 @@ static int64_t lut_exp(int32_t m, int32_t x)
     return d > SM_LUT_D_MAX ? 0 : SM_EXP_LUT[d];
 }
 
+/* Position of the leading one of v > 0 (an LZD / priority encoder in HW). recip_lut.c has the same
+ * loop as a static helper; it is repeated here so recip_lut.c, shared with LayerNorm, stays unchanged. */
+static int leading_one(int64_t v)
+{
+    int p = 0;
+    while (v > 1) {
+        v >>= 1;
+        p++;
+    }
+    return p;
+}
+
+/* 1/S for the exp-ROM Softmax, S = sum e_j in Q0.10. Same result as recip_fixed(S, 10, 8, size):
+ * 1/S ~= r * 2^-8 * 2^-k, r in Q0.8. S >= T[0] = 1023, so p >= 9 and the shift below is a right shift.
+ *   recip_lut_size 32 (HW path): r = ROM[5 bits below the leading one]: LZD + shift + ROM read,
+ *                                no division, no floating point.
+ *   recip_lut_size 0 (reference only): r = round(2^(8+p) / S), half up; needs an integer divider. */
+static void softmax_recip(int64_t sum, int recip_lut_size, int *r, int *k)
+{
+    int p = leading_one(sum);                                    /* sum = m * 2^p, m in [1, 2) */
+    *k = p - SM_LUT_WIDTH;
+    if (recip_lut_size == SM_RECIP_ROM_ENTRIES) {
+        int idx = (int)(sum >> (p - SM_RECIP_ROM_IDX_BITS)) & (SM_RECIP_ROM_ENTRIES - 1);
+        *r = SM_RECIP_ROM[idx];
+    } else {
+        *r = (int)sat_unsigned(div_round((int64_t)1 << (SM_LUT_BITS + p), sum), SM_LUT_BITS);
+    }
+}
+
 static void softmax_lut_row(const int32_t *in, int32_t *out, int n, int recip_lut_size)
 {
     int32_t m = in[0];
@@ -146,10 +176,10 @@ static void softmax_lut_row(const int32_t *in, int32_t *out, int n, int recip_lu
     for (int j = 0; j < n; j++)
         sum += lut_exp(m, in[j]);
 
-    /* SM_DIV: 1/S from the reciprocal LUT (unchanged), then one 8x8 multiply per element.
+    /* SM_DIV: 1/S from the reciprocal ROM, then one 8x8 multiply per element.
      * e is read from the ROM again (from the buffered input) instead of being stored. */
     int r, k;
-    recip_fixed(sum, SM_LUT_WIDTH, SM_LUT_BITS, recip_lut_size, &r, &k);
+    softmax_recip(sum, recip_lut_size, &r, &k);
     for (int j = 0; j < n; j++) {
         int64_t e_b = sat_unsigned(shr_round(lut_exp(m, in[j]), SM_LUT_WIDTH - SM_LUT_BITS), SM_LUT_BITS);
         out[j] = (int32_t)sat_unsigned(shr_round(e_b * r, SM_LUT_BITS + k), SM_LUT_BITS);
@@ -158,10 +188,9 @@ static void softmax_lut_row(const int32_t *in, int32_t *out, int n, int recip_lu
 
 int softmax_lut_batch(const int32_t *in, int32_t *out, int rows, int cols, int recip_lut_size)
 {
-    /* Same input limits as softmax_fixed_batch. */
+    /* Same input limits as softmax_fixed_batch; recip_lut_size is 32 (ROM) or 0 (exact reference). */
     if (in == NULL || out == NULL || rows < 0 || cols < 1 || cols > FIXED_MAX_COLS ||
-        recip_lut_size < 0 || recip_lut_size > RECIP_LUT_MAX_SIZE ||
-        (recip_lut_size != 0 && !is_pow2(recip_lut_size)))
+        (recip_lut_size != 0 && recip_lut_size != SM_RECIP_ROM_ENTRIES))
         return DLHA_ERR_ARG;
 
     size_t total = (size_t)rows * (size_t)cols;
