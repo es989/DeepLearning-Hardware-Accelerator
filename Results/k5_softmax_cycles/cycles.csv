@@ -15,3 +15,19 @@ recip_fixed_double,32,S5,past table edge d=61,50,5073
 recip_fixed_double,32,S6,signed 8-bit extremes,8,3791
 recip_fixed_double,32,S7,attention n=50,50,5745
 recip_fixed_double,32,S8,output n=10,10,3916
+int_division,0,S1,length 1,1,910
+int_division,0,S2,all equal,8,1387
+int_division,0,S3,two equal maxima,4,1064
+int_division,0,S4,table edge d=60,50,4099
+int_division,0,S5,past table edge d=61,50,2872
+int_division,0,S6,signed 8-bit extremes,8,1322
+int_division,0,S7,attention n=50,50,3256
+int_division,0,S8,output n=10,10,1530
+recip_rom,32,S1,length 1,1,260
+recip_rom,32,S2,all equal,8,735
+recip_rom,32,S3,two equal maxima,4,412
+recip_rom,32,S4,table edge d=60,50,3402
+recip_rom,32,S5,past table edge d=61,50,2222
+recip_rom,32,S6,signed 8-bit extremes,8,625
+recip_rom,32,S7,attention n=50,50,2568
+recip_rom,32,S8,output n=10,10,842
